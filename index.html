@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>bedlet</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">bedlet</a>
+    <div class="topbar-right">
+      <button id="who" class="chip" type="button" hidden></button>
+      <button id="teacherBtn" class="chip ghost" type="button">老師登入</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <p class="muted center">載入中…</p>
+  </main>
+
+  <button id="fab" class="fab" type="button" hidden aria-label="新增貼文">＋</button>
+
+  <!-- 身分視窗 -->
+  <dialog id="identDialog">
+    <form id="identForm" method="dialog" class="sheet">
+      <h2>你是誰？</h2>
+      <p class="muted">輸入班級、座號、姓名，核對名單後就能發文和留言。</p>
+      <label>班級<input name="cls" inputmode="numeric" autocomplete="off" required placeholder="例如 701"></label>
+      <label>座號<input name="seat" inputmode="numeric" autocomplete="off" required placeholder="例如 12"></label>
+      <label>姓名<input name="name" autocomplete="off" required placeholder="例如 王小明"></label>
+      <p class="hint">新北市 OpenID 登入準備中，之後用 OpenID 登入才可以刪除自己的貼文。</p>
+      <p id="identErr" class="error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn ghost" data-close>取消</button>
+        <button type="submit" class="btn primary">確認</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 發文視窗 -->
+  <dialog id="postDialog">
+    <form id="postForm" method="dialog" class="sheet">
+      <h2>新增貼文</h2>
+      <label>主題<select name="sectionId" required></select></label>
+      <label>標題（可省略）<input name="title" maxlength="100" autocomplete="off"></label>
+      <label>內容<textarea name="body" rows="5" maxlength="2000"></textarea></label>
+      <label class="file">
+        <span>圖片（可拍照）</span>
+        <input name="image" type="file" accept="image/*">
+      </label>
+      <img id="postPreview" class="preview" alt="" hidden>
+      <p id="postErr" class="error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn ghost" data-close>取消</button>
+        <button type="submit" class="btn primary" id="postSubmit">送出</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 名單視窗（老師） -->
+  <dialog id="rosterDialog">
+    <form id="rosterForm" method="dialog" class="sheet">
+      <h2>匯入班級名單</h2>
+      <p class="muted">每行一位學生：班級, 座號, 姓名。可以直接從試算表複製三欄貼上。</p>
+      <textarea name="rows" rows="10" placeholder="701, 1, 王小明&#10;701, 2, 李小華"></textarea>
+      <p id="rosterMsg" class="muted" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn ghost" data-close>關閉</button>
+        <button type="submit" class="btn primary">匯入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
