@@ -1,0 +1,140 @@
+rules_version = '2';
+
+// bedlet Firestore 安全規則
+// - 任何人可以看看板（被隱藏的貼文與留言只有老師看得到）
+// - 學生（匿名登入）要先通過名單核對（identities 文件），才能發文、留言、按讚
+// - 名單核對的學生不能刪除貼文；之後接上新北市 OpenID 的學生才能刪除自己的貼文
+// - 老師 = admins 集合裡有自己 Email 的 Google 帳號
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacher() {
+      return signedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.token.email));
+    }
+
+    function hasIdent() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/identities/$(request.auth.uid));
+    }
+
+    function ident() {
+      return get(/databases/$(database)/documents/identities/$(request.auth.uid)).data;
+    }
+
+    // 寫入的貼文 / 留言上的身分，必須等於自己核對過的身分
+    function matchesIdent(d) {
+      let i = ident();
+      return d.uid == request.auth.uid
+        && d.cls == i.cls
+        && d.seat == i.seat
+        && d.name == i.name
+        && d.method == i.method;
+    }
+
+    function boardOpen(b) {
+      return get(/databases/$(database)/documents/boards/$(b)).data.get('locked', false) != true;
+    }
+
+    match /admins/{email} {
+      allow read: if signedIn() && request.auth.token.email == email;
+      allow write: if false; // 只能在 Firebase 控制台新增
+    }
+
+    // 班級名單：文件 ID = 班級-座號，例如 701-12
+    match /roster/{id} {
+      allow read, write: if isTeacher();
+    }
+
+    // 學生核對後的身分（每台平板一份）
+    match /identities/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isTeacher());
+      allow delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['cls', 'seat', 'name', 'method', 'at'])
+        && request.resource.data.method == 'roster'
+        && request.resource.data.cls is string
+        && request.resource.data.seat is string
+        && request.resource.data.name is string
+        && request.resource.data.at == request.time
+        && exists(/databases/$(database)/documents/roster/$(request.resource.data.cls + '-' + request.resource.data.seat))
+        && get(/databases/$(database)/documents/roster/$(request.resource.data.cls + '-' + request.resource.data.seat)).data.name == request.resource.data.name;
+    }
+
+    match /boards/{b} {
+      allow read: if true;
+      allow write: if isTeacher();
+
+      match /sections/{s} {
+        allow read: if true;
+        allow write: if isTeacher();
+      }
+
+      match /posts/{p} {
+        allow read: if isTeacher() || resource.data.hidden == false;
+
+        allow create: if isTeacher() || (
+          hasIdent()
+          && boardOpen(b)
+          && matchesIdent(request.resource.data)
+          && request.resource.data.keys().hasOnly(['sectionId', 'title', 'body', 'image', 'uid', 'cls', 'seat', 'name', 'method', 'hidden', 'pinned', 'likes', 'createdAt'])
+          && request.resource.data.sectionId is string
+          && request.resource.data.title is string && request.resource.data.title.size() <= 100
+          && request.resource.data.body is string && request.resource.data.body.size() <= 2000
+          && request.resource.data.image is string && request.resource.data.image.size() <= 900000
+          && (request.resource.data.body.size() > 0 || request.resource.data.image.size() > 0)
+          && request.resource.data.hidden == false
+          && request.resource.data.pinned == false
+          && request.resource.data.likes.size() == 0
+          && request.resource.data.createdAt == request.time
+        );
+
+        // 老師可改任何欄位；學生只能把自己加入或移出按讚名單
+        allow update: if isTeacher() || (
+          hasIdent()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+          && request.resource.data.likes.toSet().difference(resource.data.likes.toSet()).hasOnly([request.auth.uid])
+          && resource.data.likes.toSet().difference(request.resource.data.likes.toSet()).hasOnly([request.auth.uid])
+        );
+
+        // 老師可刪；學生只有用 OpenID 登入發的文才能刪自己的
+        allow delete: if isTeacher() || (
+          signedIn()
+          && resource.data.uid == request.auth.uid
+          && resource.data.method == 'openid'
+        );
+      }
+
+      match /comments/{c} {
+        allow read: if isTeacher() || resource.data.hidden == false;
+
+        allow create: if isTeacher() || (
+          hasIdent()
+          && boardOpen(b)
+          && matchesIdent(request.resource.data)
+          && request.resource.data.keys().hasOnly(['postId', 'body', 'uid', 'cls', 'seat', 'name', 'method', 'hidden', 'createdAt'])
+          && request.resource.data.postId is string
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 500
+          && request.resource.data.hidden == false
+          && request.resource.data.createdAt == request.time
+        );
+
+        allow update: if isTeacher();
+        allow delete: if isTeacher() || (
+          signedIn()
+          && resource.data.uid == request.auth.uid
+          && resource.data.method == 'openid'
+        );
+      }
+    }
+  }
+}
