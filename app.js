@@ -106,7 +106,7 @@ onAuthStateChanged(auth, async (user) => {
       const a = await getDoc(doc(db, 'admins', user.email));
       state.isTeacher = a.exists();
     } catch (e) { state.isTeacher = false; }
-    if (!state.isTeacher) toast('這個帳號不是老師帳號');
+    if (!state.isTeacher) await schoolLogin(user);
   } else {
     try {
       const s = await getDoc(doc(db, 'identities', user.uid));
@@ -117,13 +117,34 @@ onAuthStateChanged(auth, async (user) => {
   start();
 });
 
+// 學生用學校 Google 帳號登入：Email 要在老師匯入的名單上
+async function schoolLogin(user) {
+  const email = user.email.toLowerCase();
+  try {
+    const r = await getDoc(doc(db, 'rosterEmail', email));
+    if (!r.exists()) {
+      toast(`名單上沒有 ${email}，請老師把這個帳號加進名單。`, 6000);
+      return;
+    }
+    const { cls, seat, name } = r.data();
+    const data = { cls, seat, name, method: 'school' };
+    await setDoc(doc(db, 'identities', user.uid), { ...data, at: serverTimestamp() });
+    state.ident = data;
+    toast(`歡迎，${name}！`);
+  } catch (e) {
+    toast('登入失敗：' + errText(e), 6000);
+  }
+}
+
 $('#teacherBtn').addEventListener('click', async () => {
   if (state.user && !state.user.isAnonymous) {
     await signOut(auth);
     return;
   }
   try {
-    await signInWithPopup(auth, new GoogleAuthProvider());
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    await signInWithPopup(auth, provider);
   } catch (e) {
     if (e.code !== 'auth/popup-closed-by-user') toast('登入失敗：' + errText(e));
   }
@@ -141,14 +162,17 @@ function renderTopbar() {
     who.disabled = true;
     tb.textContent = '登出';
   } else if (state.user && !state.user.isAnonymous) {
-    who.hidden = true;
+    who.hidden = !state.ident;
+    who.disabled = true;
+    who.className = 'chip';
+    who.textContent = state.ident ? whoLabel(state.ident) : '';
     tb.textContent = '登出';
   } else {
     who.hidden = false;
     who.disabled = false;
     who.className = 'chip';
     who.textContent = state.ident ? whoLabel(state.ident) + '（更換）' : '輸入班級座號姓名';
-    tb.textContent = '老師登入';
+    tb.textContent = '學校帳號登入';
   }
 }
 
@@ -457,7 +481,7 @@ function fillCard(ce, p, comments) {
       moveSelect(p),
       el('button', { class: 'btn small danger', type: 'button', onclick: () => removePost(p), text: '刪除' }),
     );
-  } else if (p.method === 'openid' && state.user && p.uid === state.user.uid) {
+  } else if ((p.method === 'school' || p.method === 'openid') && state.user && p.uid === state.user.uid) {
     acts.push(el('button', { class: 'btn small danger', type: 'button', onclick: () => removePost(p), text: '刪除' }));
   }
   ce.actions.replaceChildren(...acts);
@@ -696,8 +720,10 @@ $('#rosterForm').addEventListener('submit', async (ev) => {
   const bad = [];
   for (const line of lines) {
     const parts = line.split(/[,，\t]/).map((x) => x.trim()).filter((x) => x !== '');
+    let email = '';
+    if (parts.length && parts[parts.length - 1].includes('@')) email = parts.pop().toLowerCase();
     if (parts.length < 3) { bad.push(line); continue; }
-    rows.push({ cls: normCls(parts[0]), seat: normSeat(parts[1]), name: parts.slice(2).join(' ') });
+    rows.push({ cls: normCls(parts[0]), seat: normSeat(parts[1]), name: parts.slice(2).join(' '), email });
   }
   if (!rows.length) {
     msg.textContent = '沒有可匯入的資料，請確認格式：班級, 座號, 姓名';
@@ -705,12 +731,17 @@ $('#rosterForm').addEventListener('submit', async (ev) => {
     return;
   }
   try {
-    for (let i = 0; i < rows.length; i += 400) {
+    for (let i = 0; i < rows.length; i += 200) {
       const batch = writeBatch(db);
-      rows.slice(i, i + 400).forEach((r) => batch.set(doc(db, 'roster', `${r.cls}-${r.seat}`), r));
+      rows.slice(i, i + 200).forEach((r) => {
+        const { email, ...entry } = r;
+        batch.set(doc(db, 'roster', `${r.cls}-${r.seat}`), r.email ? r : entry);
+        if (email) batch.set(doc(db, 'rosterEmail', email), entry);
+      });
       await batch.commit();
     }
-    msg.textContent = `已匯入 ${rows.length} 位學生。` + (bad.length ? ` 有 ${bad.length} 行格式不對已略過。` : '');
+    const withEmail = rows.filter((r) => r.email).length;
+    msg.textContent = `已匯入 ${rows.length} 位學生（其中 ${withEmail} 位有學校帳號）。` + (bad.length ? ` 有 ${bad.length} 行格式不對已略過。` : '');
   } catch (e) {
     msg.textContent = '匯入失敗：' + errText(e);
   }
