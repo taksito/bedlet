@@ -3,7 +3,7 @@ rules_version = '2';
 // bedlet Firestore 安全規則
 // - 任何人可以看看板（被隱藏的貼文與留言只有老師看得到）
 // - 學生（匿名登入）要先通過名單核對（identities 文件），才能發文、留言、按讚
-// - 名單核對的學生不能刪除貼文；之後接上新北市 OpenID 的學生才能刪除自己的貼文
+// - 名單核對的學生不能刪除貼文；用學校 Google 帳號（或之後的新北市 OpenID）登入的學生可以刪除自己的貼文
 // - 老師 = admins 集合裡有自己 Email 的 Google 帳號
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -52,10 +52,35 @@ service cloud.firestore {
       allow read, write: if isTeacher();
     }
 
-    // 學生核對後的身分（每台平板一份）
+    // 學校 Google 帳號對照：文件 ID = 小寫 Email，內容 { cls, seat, name }
+    match /rosterEmail/{email} {
+      allow get: if signedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == email;
+      allow read, write: if isTeacher();
+    }
+
+    function schoolEntry() {
+      return get(/databases/$(database)/documents/rosterEmail/$(request.auth.token.email.lower())).data;
+    }
+
+    // 學生核對後的身分（每台平板 / 每個帳號一份）
     match /identities/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isTeacher());
       allow delete: if signedIn() && request.auth.uid == uid;
+      // 用學校 Google 帳號登入：Email 必須在老師的名單上，班級座號姓名照名單
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['cls', 'seat', 'name', 'method', 'at'])
+        && request.resource.data.method == 'school'
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/rosterEmail/$(request.auth.token.email.lower()))
+        && schoolEntry().cls == request.resource.data.cls
+        && schoolEntry().seat == request.resource.data.seat
+        && schoolEntry().name == request.resource.data.name
+        && request.resource.data.at == request.time;
+      // 輸入班級座號姓名：要和名單相符
       allow create, update: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['cls', 'seat', 'name', 'method', 'at'])
@@ -104,11 +129,11 @@ service cloud.firestore {
           && resource.data.likes.toSet().difference(request.resource.data.likes.toSet()).hasOnly([request.auth.uid])
         );
 
-        // 老師可刪；學生只有用 OpenID 登入發的文才能刪自己的
+        // 老師可刪；學生只有用學校帳號 / OpenID 登入發的文才能刪自己的
         allow delete: if isTeacher() || (
           signedIn()
           && resource.data.uid == request.auth.uid
-          && resource.data.method == 'openid'
+          && resource.data.method in ['school', 'openid']
         );
       }
 
@@ -132,7 +157,7 @@ service cloud.firestore {
         allow delete: if isTeacher() || (
           signedIn()
           && resource.data.uid == request.auth.uid
-          && resource.data.method == 'openid'
+          && resource.data.method in ['school', 'openid']
         );
       }
     }
